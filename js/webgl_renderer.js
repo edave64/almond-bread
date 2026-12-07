@@ -1,31 +1,25 @@
 const canvas = document.createElement('canvas');
 const gl = canvas.getContext('webgl');
 
+// If we don't have a GL context, give up now
 if (!gl) {
   alert('Unable to initialize WebGL. Your browser or machine may not support it.');
 }
 
-// If we don't have a GL context, give up now
-
 // Vertex shader program
-
 const vsSource = `
   attribute vec4 aVertexPosition;
   attribute vec4 aVertexColor;
 
-  uniform mat4 uModelViewMatrix;
-  uniform mat4 uProjectionMatrix;
-
   varying lowp vec4 vColor;
 
   void main(void) {
-    gl_Position = uProjectionMatrix * uModelViewMatrix * aVertexPosition;
+    gl_Position = aVertexPosition;
     vColor = aVertexColor;
   }
 `;
 
 // Fragment shader program
-
 const fsSource = `
   varying lowp vec4 vColor;
   uniform highp vec2 uResolution;
@@ -208,38 +202,6 @@ function drawScene(gl, programInfo, buffers, drawData) {
 
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  // Create a perspective matrix, a special matrix that is
-  // used to simulate the distortion of perspective in a camera.
-  // Our field of view is 45 degrees, with a width/height
-  // ratio that matches the display size of the canvas
-  // and we only want to see objects between 0.1 units
-  // and 100 units away from the camera.
-
-  const fieldOfView = 18 * Math.PI / 180;   // in radians
-  const aspect = gl.canvas.clientWidth / gl.canvas.clientHeight;
-  const zNear = 0.1;
-  const zFar = 100.0;
-  const projectionMatrix = mat4.create();
-
-  // note: glmatrix.js always has the first argument
-  // as the destination to receive the result.
-  mat4.perspective(projectionMatrix,
-                   fieldOfView,
-                   1,
-                   zNear,
-                   zFar);
-
-  // Set the drawing position to the "identity" point, which is
-  // the center of the scene.
-  const modelViewMatrix = mat4.create();
-
-  // Now move the drawing position a bit to where we want to
-  // start drawing the square.
-
-  mat4.translate(modelViewMatrix,     // destination matrix
-                 modelViewMatrix,     // matrix to translate
-                 [-0.0, 0.0, -6.0]);  // amount to translate
-
   // Tell WebGL how to pull out the positions from the position
   // buffer into the vertexPosition attribute
   {
@@ -284,15 +246,6 @@ function drawScene(gl, programInfo, buffers, drawData) {
   gl.useProgram(programInfo.program);
 
   // Set the shader uniforms
-
-  gl.uniformMatrix4fv(
-      programInfo.uniformLocations.projectionMatrix,
-      false,
-      projectionMatrix);
-  gl.uniformMatrix4fv(
-      programInfo.uniformLocations.modelViewMatrix,
-      false,
-      modelViewMatrix);
   gl.uniform2f(programInfo.uniformLocations.uResolution, gl.canvas.width, gl.canvas.height);
   gl.uniform2f(programInfo.uniformLocations.uRSpan, drawData.rMin, drawData.rMax);
   gl.uniform2f(programInfo.uniformLocations.uISpan, drawData.iMin, drawData.iMax);
