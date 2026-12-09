@@ -96,8 +96,6 @@ const programInfo = {
     vertexColor: gl.getAttribLocation(shaderProgram, 'aVertexColor'),
   },
   uniformLocations: {
-    projectionMatrix: gl.getUniformLocation(shaderProgram, 'uProjectionMatrix'),
-    modelViewMatrix: gl.getUniformLocation(shaderProgram, 'uModelViewMatrix'),
     uResolution: gl.getUniformLocation(shaderProgram, 'uResolution'),
     uRSpan: gl.getUniformLocation(shaderProgram, 'uRSpan'),
     uISpan: gl.getUniformLocation(shaderProgram, 'uISpan'),
