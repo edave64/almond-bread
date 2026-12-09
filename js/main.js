@@ -1,9 +1,57 @@
-/** @type {HTMLCanvasElement} */
-let canvas;
+const renderers = {
+	'asm': {
+		title: 'ASM.js Workers',
+		query: 'asm',
+		renderFunc: () => workerFunc('js/worker_asm.js'),
+	},
+	'webgl': {
+		title: 'WebGL Shaders',
+		query: 'webgl',
+		renderFunc: async () => {
+			const module = await import("./webgl_renderer.js");
 
-document.body.replaceChildren(
-	canvas = document.createElement('canvas')
-)
+			/**
+			 * @param {DrawData} drawData
+			 */
+			return function (drawData) {
+				var canvas = module.render(drawData);
+				renderFinished({
+					...drawData,
+					image: canvas,
+				});
+			};
+		}
+	},
+	'base': {
+		title: 'Workers',
+		query: '',
+		renderFunc: () => workerFunc('js/worker_js.js'),
+	}
+}
+
+// Always initialized, since base query is an empty string
+const rendererKey = Object.keys(renderers).find(key => location.search.includes(renderers[key].query));
+
+/** @type {HTMLCanvasElement} */
+const canvas = document.createElement('canvas');
+const nav = document.createElement('nav');
+const select = document.createElement('select');
+const reset = document.createElement('button');
+
+for (const key in renderers) {
+	const option = document.createElement('option');
+	const renderer = renderers[key];
+	option.setAttribute('value', key);
+	option.innerText = renderer.title;
+	select.appendChild(option);
+}
+
+select.value = rendererKey;
+reset.textContent = 'Reset'
+nav.appendChild(reset);
+nav.appendChild(select);
+
+document.body.replaceChildren(canvas, nav);
 
 const ctx = canvas.getContext('2d');
 
@@ -23,37 +71,49 @@ let curImMax = baseImMax;
 let curMaxBetrag = baseMaxBetrag;
 let curIter = baseIter;
 
-const webglMatch = location.search.match(/[?&]webgl(&|$)/);
-
-let drawWithData = null;
-
-if (location.search.match(/[?&]webgl(&|$)/)) {
-	let drawAfterLoad = null;
-	drawWithData = (drawData) => drawAfterLoad = drawData;
-	import("./webgl_renderer.js").then((module) => {
-		drawWithData = (drawData) => {
-			var canvas = module.render(drawData);
-			renderFinished({
-				...drawData,
-				image: canvas,
-			});
-		}
-		if (drawAfterLoad) {
-			drawWithData(drawAfterLoad);
-		}
-	});
-} else {
-	const worker = location.search.includes("asm") ? new Worker("js/worker_asm.js") : new Worker("js/worker_js.js");
-	drawWithData = (drawData) => {
-		drawData.image = ctx.createImageData(drawData.width, drawData.height);
-		worker.postMessage(drawData);
-	}
-
-	worker.addEventListener('message', function (e) {
-		renderFinished(e.data);
-	});
+const searchParams = new URLSearchParams(location.search.substring(1));
+if (searchParams.has('reMin')) {
+	curReMin = +searchParams.get('reMin')
+}
+if (searchParams.has('imMin')) {
+	curImMin = +searchParams.get('imMin')
+}
+if (searchParams.has('reMax')) {
+	curReMax = +searchParams.get('reMax')
+}
+if (searchParams.has('imMax')) {
+	curImMax = +searchParams.get('imMax')
 }
 
+select.addEventListener('change', (e) => {
+	location.href = '?' + renderers[select.value].query +
+		'&reMin=' + curReMin +
+		'&imMin=' + curImMin +
+		'&reMax=' + curReMax +
+		'&imMax=' + curImMax;
+});
+
+reset.addEventListener('click', () => {
+	curReMin = baseReMin;
+	curImMin = baseImMin;
+	curReMax = baseReMax;
+	curImMax = baseImMax;
+	redraw();
+})
+
+const webglMatch = location.search.match(/[?&]webgl(&|$)/);
+
+/** @type {DrawData | undefined} */
+let lastTriggeredRenderData = undefined;
+/** @type {(data: DrawData) => void} */
+let triggerRender = (data) => { lastTriggeredRenderData = data };
+
+(async () => {
+	triggerRender = await renderers[rendererKey].renderFunc();
+	if (lastTriggeredRenderData) {
+		triggerRender(lastTriggeredRenderData);
+	}
+})()
 
 /**
  * @type {{rMin: number, rMax: number, iMin: number, iMax: number, maxVal: number, maxIter: number, image: ImageBitmap}}
@@ -62,65 +122,6 @@ let lastDrawn = null;
 let queuedDraw = null;
 let busy = false;
 let time = 0;
-
-function redraw() {
-	const drawData = {
-		...aspectRatioFix(),
-		maxVal: curMaxBetrag,
-		maxIter: curIter,
-		width: canvas.width,
-		height: canvas.height,
-	};
-
-	if (busy) {
-		queuedDraw = drawData;
-		return;
-	}
-
-	time = Date.now();
-	drawWithData(drawData);
-	busy = true;
-}
-
-async function renderFinished(e) {
-	const bitmap = await createImageBitmap(e.image);
-	lastDrawn = e;
-	lastDrawn.image = bitmap;
-	requestAnimationFrame(render);
-
-	console.log("Took:" + (Date.now() - time));
-	if (queuedDraw) {
-		time = Date.now();
-		drawWithData(queuedDraw);
-		queuedDraw = null;
-	} else {
-		busy = false;
-	}
-}
-
-function render() {
-	ctx.clearRect(0, 0, canvas.width, canvas.height);
-	if (!lastDrawn) return;
-
-	const {rMin, rMax, iMin, iMax} = aspectRatioFix();
-
-	const rOffset = lastDrawn.rMin - rMin;
-	const rWidth = lastDrawn.rMax - lastDrawn.rMin;
-	const iOffset = lastDrawn.iMin - iMin;
-	const iWidth = lastDrawn.iMax - lastDrawn.iMin;
-
-	const rRatio = canvas.width / (rMax - rMin);
-	const iRatio = canvas.height / (iMax - iMin);
-
-	ctx.drawImage(lastDrawn.image, rOffset * rRatio, iOffset * iRatio, rWidth * rRatio, iWidth * iRatio);
-	if (busy) {
-		ctx.font = "bold 32px sans-serif"
-		ctx.lineWidth = 4;
-		ctx.strokeStyle = "#FFFFFF"
-		ctx.strokeText("Calculating...", 8, 34);
-		ctx.fillText("Calculating...", 8, 34)
-	}
-}
 
 window.addEventListener('wheel', (e) => {
 	const factor = e.deltaY > 0 ? 1 / zoomFactor : zoomFactor;
@@ -194,6 +195,73 @@ window.addEventListener('mouseleave', (e) => {
 	dragging = false;
 });
 
+window.addEventListener('resize', resized)
+resized();
+
+function redraw() {
+	const drawData = {
+		...aspectRatioFix(),
+		maxVal: curMaxBetrag,
+		maxIter: curIter,
+		width: canvas.width,
+		height: canvas.height,
+	};
+
+	if (busy) {
+		queuedDraw = drawData;
+		return;
+	}
+
+	time = Date.now();
+	triggerRender(drawData);
+	busy = true;
+}
+
+async function renderFinished(e) {
+	const bitmap = await createImageBitmap(e.image);
+	lastDrawn = e;
+	lastDrawn.image = bitmap;
+	requestAnimationFrame(render);
+
+	console.log("Took:" + (Date.now() - time));
+	if (queuedDraw) {
+		time = Date.now();
+		triggerRender(queuedDraw);
+		queuedDraw = null;
+	} else {
+		busy = false;
+	}
+}
+
+function render() {
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	if (!lastDrawn) return;
+
+	const {rMin, rMax, iMin, iMax} = aspectRatioFix();
+
+	const rOffset = lastDrawn.rMin - rMin;
+	const rWidth = lastDrawn.rMax - lastDrawn.rMin;
+	const iOffset = lastDrawn.iMin - iMin;
+	const iWidth = lastDrawn.iMax - lastDrawn.iMin;
+
+	const rRatio = canvas.width / (rMax - rMin);
+	const iRatio = canvas.height / (iMax - iMin);
+
+	ctx.drawImage(lastDrawn.image, rOffset * rRatio, iOffset * iRatio, rWidth * rRatio, iWidth * iRatio);
+	if (busy) {
+		ctx.font = "bold 32px sans-serif"
+		ctx.lineWidth = 4;
+		ctx.strokeStyle = "#FFFFFF"
+		ctx.strokeText("Calculating...", 8, 34);
+		ctx.fillText("Calculating...", 8, 34)
+	}
+}
+
+/**
+ * A number, or a string containing a number.
+ * @typedef {{ maxVal: number; maxIter: number; width: number; height: number; rMin: number; rMax: number; iMin: number; iMax: number;}} DrawData
+ */
+
 function aspectRatioFix() {
 	let rMin = curReMin;
 	let rMax = curReMax;
@@ -228,5 +296,20 @@ function resized() {
 	requestAnimationFrame(render);
 }
 
-window.addEventListener('resize', resized)
-resized();
+/**
+ * 
+ * @param {string} url 
+ * @returns {(drawData: DrawData) => void}
+ */
+function workerFunc(url) {
+	const worker = new Worker(url);
+
+	worker.addEventListener('message', function (e) {
+		renderFinished(e.data);
+	});
+
+	return function triggerRender (drawData) {
+		drawData.image = ctx.createImageData(drawData.width, drawData.height);
+		worker.postMessage(drawData);
+	}
+}
